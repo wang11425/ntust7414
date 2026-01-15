@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>擂茶進度分析（Excel）</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+  :root { --bg:#0b0f17; --card:#111827; --muted:#9ca3af; --text:#e5e7eb; --line:#243047;
+    --good:#22c55e; --mid:#f59e0b; --bad:#ef4444; --chip:#0f172a; }
+  body {margin:0; font-family: ui-sans-serif, system-ui, -apple-system, "Noto Sans TC", Arial; background:var(--bg); color:var(--text);}
+  .wrap {max-width:1100px; margin:0 auto; padding:22px;}
+  h1 {font-size:22px; margin:0 0 14px;}
+  .row {display:grid; grid-template-columns: 1.2fr 0.8fr; gap:14px;}
+  .card {background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; box-shadow:0 10px 30px rgba(0,0,0,.25);}
+  .muted {color:var(--muted); font-size:13px; line-height:1.5;}
+  .kpis {display:grid; grid-template-columns: repeat(4, 1fr); gap:10px; margin-top:10px;}
+  .kpi {background:rgba(255,255,255,.02); border:1px solid var(--line); border-radius:12px; padding:10px;}
+  .kpi .v {font-size:20px; font-weight:700; margin-top:6px;}
+  .kpi .l {font-size:12px; color:var(--muted);}
+  .controls {display:flex; flex-wrap:wrap; gap:10px; align-items:center;}
+  input[type=file] {background:var(--chip); border:1px solid var(--line); color:var(--text); padding:10px; border-radius:12px; width:100%;}
+  select, button {background:var(--chip); border:1px solid var(--line); color:var(--text); padding:10px; border-radius:12px;}
+  button {cursor:pointer;}
+  table {width:100%; border-collapse:collapse; font-size:13px;}
+  th, td {border-bottom:1px solid var(--line); padding:8px 6px; vertical-align:top;}
+  th {text-align:left; color:#cbd5e1; font-weight:600;}
+  .chip {display:inline-flex; gap:6px; align-items:center; background:var(--chip); border:1px solid var(--line); border-radius:999px; padding:6px 10px; font-size:12px; color:var(--muted);}
+  .dot {width:8px; height:8px; border-radius:50%; background:var(--muted); display:inline-block;}
+  .dot.good {background:var(--good);} .dot.mid {background:var(--mid);} .dot.bad {background:var(--bad);}
+  .grid2 {display:grid; grid-template-columns: 1fr 1fr; gap:14px; margin-top:14px;}
+  .diff {font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono"; font-size:12px; white-space:pre-wrap; background:#0a1222; border:1px solid var(--line); border-radius:12px; padding:10px;}
+  .hint {margin-top:10px; padding:10px; border-radius:12px; border:1px dashed rgba(148,163,184,.35); background:rgba(15,23,42,.55);}
+  .hint ul {margin:8px 0 0 18px; padding:0;}
+  .footer {margin-top:14px; color:var(--muted); font-size:12px;}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>擂茶進度分析（從 Excel 一鍵看懂：做到哪、差在哪、下一步）</h1>
+
+    <div class="row">
+      <div class="card">
+        <div class="controls">
+          <div style="flex:1 1 360px">
+            <div class="muted">1) 上傳你的 Excel（支援 .xlsx）</div>
+            <input id="file" type="file" accept=".xlsx,.xls" />
+          </div>
+          <div style="display:flex; gap:10px; align-items:end">
+            <button id="useSample">使用目前範例檔資料</button>
+            <button id="exportJson">匯出分析 JSON</button>
+          </div>
+        </div>
+
+        <div class="kpis" id="kpis"></div>
+
+        <div class="hint">
+          <div style="font-weight:700; margin-bottom:4px;">你會看到什麼？</div>
+          <ul class="muted">
+            <li>進度：目前做了幾次測試、哪一段成功率較高、最近一次配方。</li>
+            <li>差異：任選兩次，直接列出「加了什麼/減了什麼」。</li>
+            <li>下一步：把每次「修正」文字抓出來，自動整理成待辦。</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <span class="chip"><span class="dot good"></span>高 / 表現佳</span>
+          <span class="chip"><span class="dot mid"></span>中 / 可再調</span>
+          <span class="chip"><span class="dot bad"></span>低 / 需重整</span>
+        </div>
+        <div class="footer">
+          小提醒：這頁只在你的瀏覽器裡解析檔案（不會上傳到伺服器）。<br/>
+          若你的 Excel 欄位名不同，也能讀，只是「自動抓表格」可能需要微調規則。
+        </div>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div style="font-weight:700;">測試時間線（摘要）</div>
+          <span class="muted" id="timelineMeta"></span>
+        </div>
+        <div style="margin-top:10px; overflow:auto; max-height:420px;">
+          <table id="timeline"></table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="font-weight:700;">任選兩次做差異比較</div>
+        <div class="muted" style="margin:6px 0 10px;">用數字欄位自動算差值（+ 表示增加，- 表示減少）。</div>
+        <div class="controls">
+          <select id="a"></select>
+          <select id="b"></select>
+          <button id="swap">交換</button>
+        </div>
+        <div class="diff" id="diff" style="margin-top:10px;">（請先選兩筆）</div>
+
+        <div class="hint" style="margin-top:12px;">
+          <div style="font-weight:700;">下一步待辦（自動整理）</div>
+          <div class="muted" id="todo">—</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+<script>
+const SAMPLE = {"guan_summary": [{"項目": "第一次測試", "類別": "冰鎮擂茶", "成功率": "低", "測試者": "官育煬", "水": 20.0, "粉": 50.0, "糖水": 50.0, "冰塊": 50.0, "修正": "喝起來偏水，沒有沙沙的口感，我認為需要加入糖水增加甜度"}, {"項目": "第二次測試", "類別": "冰鎮擂茶", "成功率": "中", "測試者": "官育煬", "水": 160.0, "粉": 50.0, "糖水": 5.0, "冰塊": 60.0, "修正": "喝起來還是有點水，並且需要更多粉，冰塊可以少一些"}, {"項目": "第三次測試", "類別": "冰鎮擂茶", "成功率": "中", "測試者": "官育煬", "水": 160.0, "粉": 56.0, "糖水": 8.0, "冰塊": 114.0, "修正": "喝起來正常，但最後碎冰有點多，糖這次前後甜份不一"}, {"項目": "第四次測試", "類別": "冰鎮擂茶", "成功率": "高", "測試者": "官育煬", "水": 158.0, "粉": 70.0, "糖水": 5.0, "冰塊": 95.0, "修正": "基本上，口感，甜度，顆粒感，冰塊口感都與原版差異不大"}], "guan_tests": [{"項次": 1, "評分": 1.0, "花生粉": 15.0, "南瓜子": 10.0, "米香粒": 15.0, "黑芝麻粉": 20.0, "白芝麻": 0.0, "綜合穀粉": 0.0, "茶葉\"抹茶\"綠茶": 10.0, "糙米粉": 0.0, "綜合堅果": 0.0, "冰塊": 99.0, "糖": 10.0, "水": 161.0, "水溫": "冰", "牛奶/奶粉": 0.0, "時間": "35s", "備註": "", "口感": "喝起來糖完全不夠，，喝起來很ㄍㄡˊ，偏苦澀，但顆粒感有出來", "修正": "水多一點/糖多一點"}, {"項次": 2, "評分": 1.0, "花生粉": 10.0, "南瓜子": 7.0, "米香粒": 12.0, "黑芝麻粉": 10.0, "白芝麻": 0.0, "綜合穀粉": 0.0, "茶葉\"抹茶\"綠茶": 5.0, "糙米粉": 0.0, "綜合堅果": 0.0, "冰塊": 100.0, "糖": 20.0, "水": 240.0, "水溫": "冰", "牛奶/奶粉": 0.0, "時間": "35s", "備註": "", "口感": "喝起來柔順多了，但糖可以更多些/水正常", "修正": "堅果/味道濃厚"}, {"項次": 3, "評分": 1.0, "花生粉": 10.0, "南瓜子": 3.0, "米香粒": 8.0, "黑芝麻粉": 5.0, "白芝麻": 0.0, "綜合穀粉": 0.0, "茶葉\"抹茶\"綠茶": 5.0, "糙米粉": 0.0, "綜合堅果": 13.0, "冰塊": 100.0, "糖": 20.0, "水": 240.0, "水溫": "冰", "牛奶/奶粉": 0.0, "時間": "50s", "備註": "", "口感": "加入堅果後效果不多，但未到基底有改變，但還是不構濃厚的感覺", "修正": "顆粒感須提升"}, {"項次": 4, "評分": 1.0, "花生粉": 10.0, "南瓜子": 5.0, "米香粒": 6.0, "黑芝麻粉": 5.0, "白芝麻": 0.0, "綜合穀粉": 0.0, "茶葉\"抹茶\"綠茶": 3.0, "糙米粉": 4.0, "綜合堅果": 15.0, "冰塊": 100.0, "糖": 16.0, "水": 220.0, "水溫": "冰", "牛奶/奶粉": 0.0, "時間": "40s", "備註": "", "口感": "花生味太重了/米香粒(軟化)的口感道末端會被放大/", "修正": "顆粒感須提升"}, {"項次": 5, "評分": 1.0, "花生粉": 5.0, "南瓜子": 5.0, "米香粒": 5.0, "黑芝麻粉": 5.0, "白芝麻": 0.0, "綜合穀粉": 0.0, "茶葉\"抹茶\"綠茶": 3.0, "糙米粉": 7.0, "綜合堅果": 25.0, "冰塊": 0.0, "糖": 16.0, "水": 330.0, "水溫": "常溫", "牛奶/奶粉": 0.0, "時間": "10/10/10/15s", "備註": "", "口感": "綿密口感有出現/花生味有減少/但顆粒感沒出現/提升糙米粉有感覺綿密/堅果太多後期有油膩感", "修正": "減少堅果/最後加入米香粒(3s)"}, {"項次": 6, "評分": 1.0, "花生粉": 4.0, "南瓜子": 6.0, "米香粒": 8.0, "黑芝麻粉": 8.0, "白芝麻": 0.0, "綜合穀粉": 0.0, "茶葉\"抹茶\"綠茶": 2.0, "糙米粉": 8.0, "綜合堅果": 12.0, "冰塊": 0.0, "糖": 15.0, "水": 300.0, "水溫": "常溫", "牛奶/奶粉": 0.0, "時間": "20/15/5s", "備註": "", "口感": "這次調整分三段加料，效果不好!米香粒最後放入有顆粒感只是喝起來很奇怪，沒有綿密感!猜測是沒有一起打，沒有主體的感覺，需要提煉出主體感，抹茶粉加多一些", "修正": "抹茶粉提高/不分段加食材/"}, {"項次": 7, "評分": 1.0, "花生粉": 6.0, "南瓜子": 8.0, "米香粒": 6.0, "黑芝麻粉": 8.0, "白芝麻": 0.0, "綜合穀粉": 0.0, "茶葉\"抹茶\"綠茶": 4.0, "糙米粉": 8.0, "綜合堅果": 19.0, "冰塊": 0.0, "糖": 16.0, "水": 300.0, "水溫": "常溫", "牛奶/奶粉": 0.0, "時間": "10/10/10/15s", "備註": "", "口感": "綿密感有，但韻味不對!可能是配方需要再調整一下，口感部分還需調整", "修正": "配方需新增!"}, {"項次": 8, "評分": 1.0, "花生粉": 4.0, "南瓜子": 5.0, "米香粒": 3.0, "黑芝麻粉": 6.0, "白芝麻": 0.0, "綜合穀粉": 0.0, "茶葉\"抹茶\"綠茶": 3.0, "糙米粉": 2.0, "綜合堅果": 10.0, "冰塊": 0.0, "糖": 15.0, "水": 200.0, "水溫": "常溫", "牛奶/奶粉": 0.0, "時間": "2010-10-10 00:00:00", "備註": "", "口感": "", "修正": ""}, {"項次": 9, "評分": 1.0, "花生粉": 6.0, "南瓜子": 0.0, "米香粒": 0.0, "黑芝麻粉": 4.0, "白芝麻": 6.0, "綜合穀粉": 0.0, "茶葉\"抹茶\"綠茶": 3.0, "糙米粉": 1.0, "綜合堅果": 15.0, "冰塊": 0.0, "糖": 15.0, "水": 330.0, "水溫": "常溫", "牛奶/奶粉": 0.0, "時間": "10/10/10/10", "備註": "", "口感": "水太多了 喝起來很淡!但其實不用到高速旋轉!會壓縮掉很多顆粒口感", "修正": "水少點/白芝麻跟花生粉多一點"}, {"項次": 10, "評分": 1.0, "花生粉": 6.0, "南瓜子": 2.0, "米香粒": 0.0, "黑芝麻粉": 4.0, "白芝麻": 7.0, "綜合穀粉": 0.0, "茶葉\"抹茶\"綠茶": 3.0, "糙米粉": 0.0, "綜合堅果": 17.0, "冰塊": 0.0, "糖": 15.0, "水": 150.0, "水溫": "常溫", "牛奶/奶粉": 0.0, "時間": "10/25S", "備註": "", "口感": "", "修正": ""}, {"項次": 11, "評分": 1.0, "花生粉": 8.0, "南瓜子": 4.0, "米香粒": 0.0, "黑芝麻粉": 6.0, "白芝麻": 8.0, "綜合穀粉": 0.0, "茶葉\"抹茶\"綠茶": 4.0, "糙米粉": 0.0, "綜合堅果": 20.0, "冰塊": 0.0, "糖": 10.0, "水": 150.0, "水溫": "常溫", "牛奶/奶粉": 0.0, "時間": "20S", "備註": "", "口感": "要加入五股/增加口感!因為花生或是芝麻等會吸水變成綿綿的/五穀類則不會，並把茶葉換掉，以提升口感味道及風味!", "修正": "換茶葉/增加五穀類"}, {"項次": 12, "評分": 4.0, "花生粉": 2.0, "南瓜子": 0.0, "米香粒": 50.0, "黑芝麻粉": 2.0, "白芝麻": 2.0, "綜合穀粉": 0.0, "茶葉\"抹茶\"綠茶": 26.0, "糙米粉": 0.0, "綜合堅果": 0.0, "冰塊": 0.0, "糖": 0.0, "水": 355.0, "水溫": "常溫", "牛奶/奶粉": 0.0, "時間": "15S", "備註": "堅果穀粒/達利抹茶", "口感": "", "修正": ""}, {"項次": 13, "評分": 3.0, "花生粉": 0.0, "南瓜子": 0.0, "米香粒": 0.0, "黑芝麻粉": 0.0, "白芝麻": 0.0, "綜合穀粉": 25.0, "茶葉\"抹茶\"綠茶": 6.0, "糙米粉": 0.0, "綜合堅果": 0.0, "冰塊": 80.0, "糖": 7.0, "水": 120.0, "水溫": "冰", "牛奶/奶粉": 3.0, "時間": "20S", "備註": "馬32穀粉/天然抹茶", "口感": "", "修正": ""}, {"項次": 14, "評分": 3.0, "花生粉": 0.0, "南瓜子": 0.0, "米香粒": 0.0, "黑芝麻粉": 0.0, "白芝麻": 0.0, "綜合穀粉": 25.0, "茶葉\"抹茶\"綠茶": 9.0, "糙米粉": 0.0, "綜合堅果": 0.0, "冰塊": 80.0, "糖": 0.0, "水": 120.0, "水溫": "冰", "牛奶/奶粉": 0.0, "時間": "20S", "備註": "馬32穀粉/達利抹茶", "口感": "", "修正": ""}, {"項次": 15, "評分": 3.0, "花生粉": 2.0, "南瓜子": 0.0, "米香粒": 0.0, "黑芝麻粉": 2.0, "白芝麻": 0.0, "綜合穀粉": 25.0, "茶葉\"抹茶\"綠茶": 3.0, "糙米粉": 0.0, "綜合堅果": 0.0, "冰塊": 80.0, "糖": 9.0, "水": 120.0, "水溫": "冰", "牛奶/奶粉": 12.0, "時間": "20S", "備註": "馬32穀粉/天然抹茶", "口感": "", "修正": ""}, {"項次": 16, "評分": 1.0, "花生粉": 2.0, "南瓜子": 0.0, "米香粒": 0.0, "黑芝麻粉": 2.0, "白芝麻": 0.0, "綜合穀粉": 25.0, "茶葉\"抹茶\"綠茶": 3.0, "糙米粉": 0.0, "綜合堅果": 0.0, "冰塊": 80.0, "糖": 10.0, "水": 120.0, "水溫": "冰", "牛奶/奶粉": 10.0, "時間": "20S", "備註": "25穀粉/天然抹茶", "口感": "", "修正": ""}], "zhou_tests": [{"項次": 1.0, "花生": 10.0, "南瓜子": 0.0, "堅果": 30.0, "糙米": 0.0, "白芝麻": 0.0, "黑芝麻": 10.0, "茶葉\"抹茶\"綠茶": "高冷茶", "綜合穀粉": 0.0, "冰塊": 0.0, "奶粉": 0.0, "糖": 15.0, "水": 400.0, "秒數": "", "備註": "", "修正": "茶底改"}, {"項次": 2.0, "花生": 10.0, "南瓜子": 0.0, "堅果": 30.0, "糙米": 0.0, "白芝麻": 0.0, "黑芝麻": 10.0, "茶葉\"抹茶\"綠茶": "綠茶1號", "綜合穀粉": 0.0, "冰塊": 0.0, "奶粉": 0.0, "糖": 15.0, "水": 400.0, "秒數": "", "備註": "", "修正": "茶底更改"}, {"項次": 3.0, "花生": 10.0, "南瓜子": 0.0, "堅果": 30.0, "糙米": 0.0, "白芝麻": 0.0, "黑芝麻": 10.0, "茶葉\"抹茶\"綠茶": "冷泡茶", "綜合穀粉": 0.0, "冰塊": 0.0, "奶粉": 0.0, "糖": 15.0, "水": 400.0, "秒數": "", "備註": "", "修正": "茶底更改"}, {"項次": 4.0, "花生": 2.0, "南瓜子": 0.0, "堅果": 50.0, "糙米": 0.0, "白芝麻": 2.0, "黑芝麻": 2.0, "茶葉\"抹茶\"綠茶": 26.0, "綜合穀粉": 0.0, "冰塊": 0.0, "奶粉": 0.0, "糖": 0.0, "水": 355.0, "秒數": "15s", "備註": "", "修正": ""}, {"項次": 5.0, "花生": 0.0, "南瓜子": 0.0, "堅果": 0.0, "糙米": 0.0, "白芝麻": 0.0, "黑芝麻": 0.0, "茶葉\"抹茶\"綠茶": 6.0, "綜合穀粉": 25.0, "冰塊": 80.0, "奶粉": 3.0, "糖": 7.0, "水": 120.0, "秒數": "20s", "備註": "32穀粉/天然抹茶", "修正": ""}, {"項次": 6.0, "花生": 0.0, "南瓜子": 0.0, "堅果": 0.0, "糙米": 0.0, "白芝麻": 0.0, "黑芝麻": 0.0, "茶葉\"抹茶\"綠茶": 9.0, "綜合穀粉": 25.0, "冰塊": 80.0, "奶粉": 0.0, "糖": 0.0, "水": 120.0, "秒數": "20s", "備註": "32穀粉/達利抹茶", "修正": ""}, {"項次": 7.0, "花生": 2.0, "南瓜子": 0.0, "堅果": 0.0, "糙米": 0.0, "白芝麻": 0.0, "黑芝麻": 2.0, "茶葉\"抹茶\"綠茶": 3.0, "綜合穀粉": 25.0, "冰塊": 80.0, "奶粉": 12.0, "糖": 9.0, "水": 120.0, "秒數": "20s", "備註": "32穀粉/天然抹茶", "修正": ""}, {"項次": 8.0, "花生": 2.0, "南瓜子": 0.0, "堅果": 0.0, "糙米": 0.0, "白芝麻": 0.0, "黑芝麻": 2.0, "茶葉\"抹茶\"綠茶": 0.0, "綜合穀粉": 25.0, "冰塊": 80.0, "奶粉": 10.0, "糖": 10.0, "水": 120.0, "秒數": "20s", "備註": "25穀粉/天然抹茶", "修正": ""}]};
+
+function dotByLevel(level) {
+  const s = (level || "").toString();
+  if (s.includes("高") || s.includes("4") || s.includes("5")) return "good";
+  if (s.includes("中") || s.includes("3")) return "mid";
+  if (s.includes("低") || s.includes("1") || s.includes("2")) return "bad";
+  return "";
+}
+
+function isNumber(x) { return typeof x === "number" && Number.isFinite(x); }
+function toAoa(ws) { return XLSX.utils.sheet_to_json(ws, {header:1, raw:true}); }
+
+function findRow(aoa, predicate) {
+  for (let i=0;i<aoa.length;i++) if (predicate(aoa[i] || [])) return i;
+  return -1;
+}
+
+function sliceTable(aoa, headerRowIdx, untilEmptyCol0=true) {
+  const header = aoa[headerRowIdx] || [];
+  const rows = [];
+  for (let i=headerRowIdx+1;i<aoa.length;i++) {
+    const r = aoa[i] || [];
+    const col0 = r[0];
+    if (untilEmptyCol0 && (col0 === null || col0 === undefined || col0 === "")) break;
+    const obj = {};
+    for (let c=0;c<header.length;c++) {
+      const key = header[c];
+      if (key === null || key === undefined || key === "") continue;
+      obj[key] = r[c] ?? "";
+    }
+    if (Object.keys(obj).length) rows.push(obj);
+  }
+  return rows;
+}
+
+function normalizeTestList(list, sheetName) {
+  return list.map(r => {
+    const no = r["項次"] ?? r["項目"] ?? "";
+    const score = r["評分"] ?? "";
+    const level = r["成功率"] ?? score;
+    const note = r["口感"] ?? r["備註"] ?? "";
+    const fix = r["修正"] ?? "";
+    return { id: `${sheetName}#${no}`, sheet: sheetName, no, score, level, note, fix, row: r };
+  });
+}
+
+function numericKeys(row) {
+  const keys = [];
+  for (const [k,v] of Object.entries(row)) {
+    if (k === "項次" || k === "項目") continue;
+    if (isNumber(v)) keys.push(k);
+  }
+  return keys;
+}
+
+function diffRows(a, b) {
+  const keys = new Set([...numericKeys(a), ...numericKeys(b)]);
+  const lines = [];
+  const keysArr = Array.from(keys).sort();
+  for (const k of keysArr) {
+    const av = a[k]; const bv = b[k];
+    if (!isNumber(av) && !isNumber(bv)) continue;
+    const aa = isNumber(av) ? av : 0;
+    const bb = isNumber(bv) ? bv : 0;
+    const d = bb - aa;
+    if (d === 0) continue;
+    const sign = d>0?"+":"";
+    lines.push(`${k.padEnd(10," ")}  ${aa} → ${bb}   (${sign}${d})`);
+  }
+  return lines.length ? lines.join("\n") : "（兩筆的數字欄位完全一樣，或沒有可比較的數字欄位）";
+}
+
+function buildTodo(tests) {
+  const buckets = {
+    "甜度/糖": ["糖", "甜", "糖水"],
+    "濃稠/粉量": ["粉", "濃", "稠", "ㄍㄡ", "沙沙", "顆粒"],
+    "冰塊/溫度": ["冰", "碎冰", "冰塊", "水溫"],
+    "茶底/苦澀": ["苦", "澀", "茶底", "茶", "抹茶"],
+    "香氣/油膩": ["油", "香", "腥", "味道"]
+  };
+  const hits = Object.fromEntries(Object.keys(buckets).map(k=>[k,[]]));
+  for (const t of tests) {
+    const text = `${t.fix||""} ${t.note||""}`.trim();
+    if (!text) continue;
+    for (const [cat, kws] of Object.entries(buckets)) {
+      if (kws.some(kw => text.includes(kw))) hits[cat].push(text);
+    }
+  }
+  const out = [];
+  for (const [cat, arr] of Object.entries(hits)) {
+    if (!arr.length) continue;
+    const uniq = Array.from(new Set(arr)).slice(0,2);
+    out.push(`• ${cat}：${uniq.join(" / ")}`);
+  }
+  return out.length ? out.join("<br/>") : "目前沒有足夠的「修正/口感」文字可整理。";
+}
+
+function escapeHtml(str) {
+  return (str??"").toString()
+    .replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")
+    .replaceAll('"',"&quot;").replaceAll("'","&#039;");
+}
+
+function renderAll(model) {
+  const tests = [
+    ...normalizeTestList(model.guan_tests||[], "官"),
+    ...normalizeTestList(model.zhou_tests||[], "周"),
+  ];
+
+  const total = tests.length;
+  const lvCount = {good:0, mid:0, bad:0};
+  for (const t of tests) {
+    const d = dotByLevel(t.level);
+    if (d) lvCount[d]++;
+  }
+  document.getElementById("kpis").innerHTML = `
+    <div class="kpi"><div class="l">目前總測試數</div><div class="v">${total}</div></div>
+    <div class="kpi"><div class="l">高/佳（估）</div><div class="v">${lvCount.good}</div></div>
+    <div class="kpi"><div class="l">中/可再調（估）</div><div class="v">${lvCount.mid}</div></div>
+    <div class="kpi"><div class="l">低/需重整（估）</div><div class="v">${lvCount.bad}</div></div>
+  `;
+
+  const tbl = document.getElementById("timeline");
+  tbl.innerHTML = `
+    <thead><tr>
+      <th>來源</th><th>次數</th><th>狀態</th><th>重點口感/問題</th><th>修正/下一步</th>
+    </tr></thead>
+    <tbody>
+      ${tests.map(t=>{
+        const dot = dotByLevel(t.level);
+        const status = t.level ?? "";
+        const note = (t.note??"").toString();
+        const fix = (t.fix??"").toString();
+        return `<tr>
+          <td>${t.sheet}</td>
+          <td>${t.no}</td>
+          <td><span class="chip"><span class="dot ${dot}"></span>${escapeHtml(status)}</span></td>
+          <td>${escapeHtml(note).slice(0,120)}${note.length>120?"…":""}</td>
+          <td>${escapeHtml(fix).slice(0,120)}${fix.length>120?"…":""}</td>
+        </tr>`;
+      }).join("")}
+    </tbody>
+  `;
+  document.getElementById("timelineMeta").textContent = `共 ${total} 筆`;
+
+  const aSel = document.getElementById("a");
+  const bSel = document.getElementById("b");
+  const opts = tests.map(t => `<option value="${t.id}">${t.sheet} 第${t.no}次</option>`).join("");
+  aSel.innerHTML = opts;
+  bSel.innerHTML = opts;
+  if (tests.length>=2) {
+    aSel.value = tests[Math.max(0, tests.length-2)].id;
+    bSel.value = tests[tests.length-1].id;
+  }
+
+  function updateDiff() {
+    const A = tests.find(t=>t.id===aSel.value);
+    const B = tests.find(t=>t.id===bSel.value);
+    if (!A || !B) return;
+    const d = diffRows(A.row, B.row);
+    const header = `【差異比較】 ${A.sheet} 第${A.no}次 → ${B.sheet} 第${B.no}次\n`;
+    document.getElementById("diff").textContent = header + d;
+    document.getElementById("todo").innerHTML = buildTodo(tests);
+  }
+
+  aSel.onchange = updateDiff;
+  bSel.onchange = updateDiff;
+  document.getElementById("swap").onclick = () => {
+    const tmp = aSel.value; aSel.value = bSel.value; bSel.value = tmp;
+    updateDiff();
+  };
+  updateDiff();
+}
+
+function parseWorkbook(wb) {
+  const model = {};
+  for (const name of wb.SheetNames) {
+    const aoa = toAoa(wb.Sheets[name]);
+
+    if (name.includes("官")) {
+      const hdr = findRow(aoa, r => (r[0]==="項目" && (r.includes("成功率") || r.includes("調配比例(水)"))));
+      if (hdr>=0) model.guan_summary = sliceTable(aoa, hdr, true);
+
+      const hdr2 = findRow(aoa, r => (r[0]==="項次" && r.includes("評分")));
+      if (hdr2>=0) model.guan_tests = sliceTable(aoa, hdr2, true);
+    }
+
+    if (name.includes("周")) {
+      const hdr = findRow(aoa, r => (r[0]==="項次" && (r.includes("花生") || r.includes("堅果"))));
+      if (hdr>=0) model.zhou_tests = sliceTable(aoa, hdr, true);
+    }
+  }
+
+  const got = (model.guan_tests?.length||0) + (model.zhou_tests?.length||0);
+  if (!got) throw new Error("沒有抓到可分析的表格（可能表頭名稱不同或表格不是從第 1 欄開始）。");
+  return model;
+}
+
+document.getElementById("useSample").onclick = () => renderAll(SAMPLE);
+
+document.getElementById("exportJson").onclick = () => {
+  const data = window.__MODEL__ || SAMPLE;
+  const blob = new Blob([JSON.stringify(data, null, 2)], {type:"application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "擂茶分析.json";
+  a.click();
+};
+
+document.getElementById("file").addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const ab = await file.arrayBuffer();
+  const wb = XLSX.read(ab, {type:"array"});
+  try {
+    const model = parseWorkbook(wb);
+    window.__MODEL__ = model;
+    renderAll(model);
+  } catch(err) {
+    alert(err.message || String(err));
+  }
+});
+
+renderAll(SAMPLE);
+</script>
+</body>
+</html>
